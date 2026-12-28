@@ -69,8 +69,7 @@ jobs:
           $vcpkgDir = Join-Path $env:RUNNER_TEMP "vcpkg"
           git clone https://github.com/microsoft/vcpkg.git $vcpkgDir
           if ($LASTEXITCODE -ne 0) { throw "vcpkg clone failed" }
-          git -C $vcpkgDir checkout 6185aa76504a5025f36754324abf307cc776f3da
-          if ($LASTEXITCODE -ne 0) { throw "vcpkg checkout failed" }
+          # Use current vcpkg so bootstrap supports the VS2022 hosted runner.
           & "$vcpkgDir\\bootstrap-vcpkg.bat" -disableMetrics
           if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed" }
           & "$vcpkgDir\\vcpkg.exe" install protobuf:x64-windows-static --disable-metrics
