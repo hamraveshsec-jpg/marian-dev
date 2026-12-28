@@ -1,0 +1,121 @@
+name: Windows CPU Marian Decoder
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - ".github/workflows/windows-cpu-artifact.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-cpu:
+    name: Build Marian Decoder (Windows x64 CPU)
+    runs-on: windows-2022
+    timeout-minutes: 180
+
+    env:
+      MKL_URL: https://data.statmt.org/romang/marian-regression-tests/ci/mkl-2020.1-windows-static.zip
+      BOOST_URL: https://sourceforge.net/projects/boost/files/boost-binaries/1.72.0/boost_1_72_0-msvc-14.2-64.exe
+      BOOST_ROOT: ${{ github.workspace }}\boost
+
+    steps:
+      - name: Checkout Marian with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Download and extract Intel MKL
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "mkl.zip"
+          curl.exe -L --fail --retry 5 --retry-delay 3 "$env:MKL_URL" -o $archive
+          Expand-Archive -Path $archive -DestinationPath "$env:GITHUB_WORKSPACE\mkl" -Force
+          "MKLROOT=$env:GITHUB_WORKSPACE\mkl" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Download and install Boost
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP "boost.exe"
+          curl.exe -L --fail --retry 5 --retry-delay 3 "$env:BOOST_URL" -o $installer
+          if (!(Test-Path $env:BOOST_ROOT)) { New-Item -ItemType Directory -Path $env:BOOST_ROOT | Out-Null }
+          $process = Start-Process -FilePath $installer -ArgumentList @("/SILENT", "/SP-", "/SUPPRESSMSGBOXES", "/DIR=$env:BOOST_ROOT") -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Boost installer failed with exit code $($process.ExitCode)" }
+          if (!(Test-Path "$env:BOOST_ROOT\include\boost")) { throw "Boost headers were not installed at $env:BOOST_ROOT" }
+
+      - name: Install protobuf with pinned vcpkg
+        shell: pwsh
+        run: |
+          $vcpkgDir = Join-Path $env:RUNNER_TEMP "vcpkg"
+          git clone https://github.com/microsoft/vcpkg.git $vcpkgDir
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg clone failed" }
+          git -C $vcpkgDir checkout 6185aa76504a5025f36754324abf307cc776f3da
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg checkout failed" }
+          & "$vcpkgDir\bootstrap-vcpkg.bat" -disableMetrics
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed" }
+          & "$vcpkgDir\vcpkg.exe" install protobuf:x64-windows-static --disable-metrics
+          if ($LASTEXITCODE -ne 0) { throw "protobuf installation failed" }
+          "VCPKG_ROOT=$vcpkgDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Configure Marian (CPU only)
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static `
+            -DBOOST_ROOT="$env:BOOST_ROOT" `
+            -DBOOST_INCLUDEDIR="$env:BOOST_ROOT\include" `
+            -DBOOST_LIBRARYDIR="$env:BOOST_ROOT\lib" `
+            -DOPENSSL_USE_STATIC_LIBS=TRUE `
+            -DOPENSSL_MSVC_STATIC_RT=TRUE `
+            -DCOMPILE_CPU=TRUE `
+            -DCOMPILE_CUDA=FALSE `
+            -DCOMPILE_SERVER=FALSE `
+            -DCOMPILE_TESTS=TRUE `
+            -DDETERMINISTIC=TRUE `
+            -DUSE_FBGEMM=TRUE `
+            -DUSE_MPI=FALSE `
+            -DUSE_NCCL=FALSE `
+            -DUSE_SENTENCEPIECE=TRUE `
+            -DPYMARIAN=FALSE `
+            -DUSE_STATIC_LIBS=TRUE
+          if ($LASTEXITCODE -ne 0) { throw "CMake configure failed" }
+
+      - name: Build Marian
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --target marian-decoder marian --parallel 4
+          if ($LASTEXITCODE -ne 0) { throw "Marian build failed" }
+
+      - name: Verify decoder executable
+        shell: pwsh
+        run: |
+          if (!(Test-Path "build\marian-decoder.exe")) { throw "marian-decoder.exe was not produced" }
+          & "build\marian-decoder.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "marian-decoder.exe verification failed" }
+
+      - name: Prepare downloadable files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path artifacts -Force | Out-Null
+          Copy-Item "build\marian-decoder.exe" artifacts\
+          if (Test-Path "build\marian.exe") { Copy-Item "build\marian.exe" artifacts\ }
+          Get-ChildItem "build" -Filter "*.dll" -File | Copy-Item -Destination artifacts\
+          Get-ChildItem artifacts | Format-Table Name, Length
+
+      - name: Upload Windows CPU binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: marian-windows-x64-cpu
+          path: artifacts\*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 1
