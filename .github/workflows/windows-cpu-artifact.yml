@@ -110,15 +110,15 @@ jobs:
       - name: Verify decoder executable
         shell: pwsh
         run: |
-          if (!(Test-Path "build\\marian_decoder.exe")) { throw "marian_decoder.exe was not produced" }
-          & "build\\marian_decoder.exe" --version
+          if (!(Test-Path "build\\marian-decoder.exe")) { throw "marian-decoder.exe was not produced" }
+          & "build\\marian-decoder.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "marian_decoder.exe verification failed" }
 
       - name: Prepare downloadable files
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path artifacts -Force | Out-Null
-          Copy-Item "build\\marian_decoder.exe" artifacts\\
+          Copy-Item "build\\marian-decoder.exe" artifacts\\
           if (Test-Path "build\\marian.exe") { Copy-Item "build\\marian.exe" artifacts\\ }
           Get-ChildItem "build" -Filter "*.dll" -File | Copy-Item -Destination artifacts\\
           Get-ChildItem artifacts | Format-Table Name, Length
