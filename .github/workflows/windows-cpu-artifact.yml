@@ -19,7 +19,7 @@ jobs:
     env:
       MKL_URL: https://data.statmt.org/romang/marian-regression-tests/ci/mkl-2020.1-windows-static.zip
       BOOST_URL: https://sourceforge.net/projects/boost/files/boost-binaries/1.72.0/boost_1_72_0-msvc-14.2-64.exe
-      BOOST_ROOT: ${{ github.workspace }}\boost
+      BOOST_ROOT: ${{ github.workspace }}\\boost
 
     steps:
       - name: Checkout Marian with submodules
@@ -37,18 +37,31 @@ jobs:
         run: |
           $archive = Join-Path $env:RUNNER_TEMP "mkl.zip"
           curl.exe -L --fail --retry 5 --retry-delay 3 "$env:MKL_URL" -o $archive
-          Expand-Archive -Path $archive -DestinationPath "$env:GITHUB_WORKSPACE\mkl" -Force
-          "MKLROOT=$env:GITHUB_WORKSPACE\mkl" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Expand-Archive -Path $archive -DestinationPath "$env:GITHUB_WORKSPACE\\mkl" -Force
+          "MKLROOT=$env:GITHUB_WORKSPACE\\mkl" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Download and install Boost
         shell: pwsh
         run: |
           $installer = Join-Path $env:RUNNER_TEMP "boost.exe"
+          $installLog = Join-Path $env:RUNNER_TEMP "boost-install.log"
           curl.exe -L --fail --retry 5 --retry-delay 3 "$env:BOOST_URL" -o $installer
           if (!(Test-Path $env:BOOST_ROOT)) { New-Item -ItemType Directory -Path $env:BOOST_ROOT | Out-Null }
-          $process = Start-Process -FilePath $installer -ArgumentList @("/SILENT", "/SP-", "/SUPPRESSMSGBOXES", "/DIR=$env:BOOST_ROOT") -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "Boost installer failed with exit code $($process.ExitCode)" }
-          if (!(Test-Path "$env:BOOST_ROOT\include\boost")) { throw "Boost headers were not installed at $env:BOOST_ROOT" }
+          $process = Start-Process -FilePath $installer -ArgumentList @("/VERYSILENT", "/SP-", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=$installLog", "/DIR=$env:BOOST_ROOT") -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Boost installer failed with exit code $($process.ExitCode). Log: $installLog" }
+          if (!(Test-Path "$env:BOOST_ROOT\\boost\\version.hpp")) {
+            Write-Host "Boost install directory contents:"
+            Get-ChildItem $env:BOOST_ROOT -Force -Recurse -Depth 2 | Select-Object -First 80 FullName
+            if (Test-Path $installLog) { Get-Content $installLog -Tail 80 }
+            throw "Boost headers (boost\\version.hpp) were not found under $env:BOOST_ROOT"
+          }
+          $boostLib = Join-Path $env:BOOST_ROOT "lib64-msvc-14.2"
+          if (!(Test-Path $boostLib)) {
+            $candidate = Get-ChildItem $env:BOOST_ROOT -Directory | Where-Object { $_.Name -like "lib64-msvc-*" } | Select-Object -First 1
+            if ($candidate) { $boostLib = $candidate.FullName }
+          }
+          if (!(Test-Path $boostLib)) { throw "Boost libraries directory was not found under $env:BOOST_ROOT" }
+          "BOOST_LIBRARYDIR=$boostLib" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Install protobuf with pinned vcpkg
         shell: pwsh
@@ -58,9 +71,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "vcpkg clone failed" }
           git -C $vcpkgDir checkout 6185aa76504a5025f36754324abf307cc776f3da
           if ($LASTEXITCODE -ne 0) { throw "vcpkg checkout failed" }
-          & "$vcpkgDir\bootstrap-vcpkg.bat" -disableMetrics
+          & "$vcpkgDir\\bootstrap-vcpkg.bat" -disableMetrics
           if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed" }
-          & "$vcpkgDir\vcpkg.exe" install protobuf:x64-windows-static --disable-metrics
+          & "$vcpkgDir\\vcpkg.exe" install protobuf:x64-windows-static --disable-metrics
           if ($LASTEXITCODE -ne 0) { throw "protobuf installation failed" }
           "VCPKG_ROOT=$vcpkgDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
@@ -69,11 +82,11 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT\scripts\buildsystems\vcpkg.cmake" `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT\\scripts\\buildsystems\\vcpkg.cmake" `
             -DVCPKG_TARGET_TRIPLET=x64-windows-static `
             -DBOOST_ROOT="$env:BOOST_ROOT" `
-            -DBOOST_INCLUDEDIR="$env:BOOST_ROOT\include" `
-            -DBOOST_LIBRARYDIR="$env:BOOST_ROOT\lib" `
+            -DBOOST_INCLUDEDIR="$env:BOOST_ROOT" `
+            -DBOOST_LIBRARYDIR="$env:BOOST_LIBRARYDIR" `
             -DOPENSSL_USE_STATIC_LIBS=TRUE `
             -DOPENSSL_MSVC_STATIC_RT=TRUE `
             -DCOMPILE_CPU=TRUE `
@@ -98,24 +111,24 @@ jobs:
       - name: Verify decoder executable
         shell: pwsh
         run: |
-          if (!(Test-Path "build\marian-decoder.exe")) { throw "marian-decoder.exe was not produced" }
-          & "build\marian-decoder.exe" --version
+          if (!(Test-Path "build\\marian-decoder.exe")) { throw "marian-decoder.exe was not produced" }
+          & "build\\marian-decoder.exe" --version
           if ($LASTEXITCODE -ne 0) { throw "marian-decoder.exe verification failed" }
 
       - name: Prepare downloadable files
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path artifacts -Force | Out-Null
-          Copy-Item "build\marian-decoder.exe" artifacts\
-          if (Test-Path "build\marian.exe") { Copy-Item "build\marian.exe" artifacts\ }
-          Get-ChildItem "build" -Filter "*.dll" -File | Copy-Item -Destination artifacts\
+          Copy-Item "build\\marian-decoder.exe" artifacts\\
+          if (Test-Path "build\\marian.exe") { Copy-Item "build\\marian.exe" artifacts\\ }
+          Get-ChildItem "build" -Filter "*.dll" -File | Copy-Item -Destination artifacts\\
           Get-ChildItem artifacts | Format-Table Name, Length
 
       - name: Upload Windows CPU binaries
         uses: actions/upload-artifact@v4
         with:
           name: marian-windows-x64-cpu
-          path: artifacts\*
+          path: artifacts\\*
           if-no-files-found: error
           retention-days: 14
           compression-level: 1
